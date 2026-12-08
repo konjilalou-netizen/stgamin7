@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "VenueProfile": {
+      "title": "VenueProfile",
+      "description": "Gaming lounge configuration, default hourly rates in DA, language preference, and cross-platform desktop bridge settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner Firebase UID"
+        },
+        "venueName": {
+          "type": "string",
+          "description": "Display name of the gaming lounge"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ar", "fr"],
+          "description": "Preferred UI language (Arabic RTL or French LTR)"
+        },
+        "ps5HourlyRateDa": {
+          "type": "integer",
+          "description": "Default PS5 hourly rate in Algerian Dinars (DA)"
+        },
+        "ps4HourlyRateDa": {
+          "type": "integer",
+          "description": "Default PS4 hourly rate in Algerian Dinars (DA)"
+        },
+        "xboxHourlyRateDa": {
+          "type": "integer",
+          "description": "Default Xbox hourly rate in Algerian Dinars (DA)"
+        },
+        "roundingStepDa": {
+          "type": "integer",
+          "enum": [1, 5, 10, 50],
+          "description": "Billing rounding step in DA"
+        },
+        "autoPowerPlug": {
+          "type": "boolean",
+          "description": "Whether to trigger smart plug HTTP endpoints automatically on session start/stop"
+        },
+        "desktopBridgeUrl": {
+          "type": "string",
+          "description": "Optional LAN HTTP URL for Windows/Linux/macOS desktop companion bridge"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "venueName",
+        "language",
+        "ps5HourlyRateDa",
+        "ps4HourlyRateDa",
+        "xboxHourlyRateDa",
+        "roundingStepDa",
+        "autoPowerPlug",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GamingStation": {
+      "title": "GamingStation",
+      "description": "A PS5, PS4, or Xbox gaming station with real-time session state, bar orders, LAN control parameters, and live stream URL.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner Firebase UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Short station name (e.g., POST 1)"
+        },
+        "label": {
+          "type": "string",
+          "description": "Secondary station label (e.g., Poste 1)"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["PS5", "PS4", "XBOX"],
+          "description": "Console hardware type"
+        },
+        "hourlyRateDa": {
+          "type": "integer",
+          "description": "Hourly rate in DA"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AVAILABLE", "ACTIVE", "PAUSED"],
+          "description": "Current operational status"
+        },
+        "currentGame": {
+          "type": "string",
+          "description": "Active game title"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Active customer label"
+        },
+        "sessionStartEpochMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when current session started (0 if idle)"
+        },
+        "pauseStartEpochMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when current pause started (0 if not paused)"
+        },
+        "accumulatedPausedMs": {
+          "type": "integer",
+          "description": "Total paused duration in milliseconds"
+        },
+        "barTotalDa": {
+          "type": "integer",
+          "description": "Current bar/cafe charges in DA for this session"
+        },
+        "barOrders": {
+          "type": "array",
+          "description": "Bounded list (max 30) of cafe order line items attached to current session"
+        },
+        "ipAddress": {
+          "type": "string",
+          "description": "Console local IPv4 address on LAN"
+        },
+        "macAddress": {
+          "type": "string",
+          "description": "Console MAC address for Wake-on-LAN"
+        },
+        "xboxLiveId": {
+          "type": "string",
+          "description": "Xbox Live Device ID for UDP power-on"
+        },
+        "psnCredential": {
+          "type": "string",
+          "description": "Optional PSN user-credential / registKey for PlayStation DDP WAKEUP and Remote Play"
+        },
+        "psnAccountId": {
+          "type": "string",
+          "description": "Optional Base64 PSN Account ID used for PlayStation Remote Play pairing"
+        },
+        "rpKey": {
+          "type": "string",
+          "description": "Optional hex-encoded 16-byte PlayStation Remote Play session key (RP-Key)"
+        },
+        "powerOnUrl": {
+          "type": "string",
+          "description": "Smart plug HTTP URL to turn power ON"
+        },
+        "powerOffUrl": {
+          "type": "string",
+          "description": "Smart plug HTTP URL to turn power OFF"
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "RTSP, HLS, or HTTP MJPEG live screen stream URL"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display sort index"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "label",
+        "platform",
+        "hourlyRateDa",
+        "status",
+        "currentGame",
+        "customerName",
+        "sessionStartEpochMs",
+        "pauseStartEpochMs",
+        "accumulatedPausedMs",
+        "barTotalDa",
+        "barOrders",
+        "ipAddress",
+        "macAddress",
+        "xboxLiveId",
+        "powerOnUrl",
+        "powerOffUrl",
+        "streamUrl",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BarItem": {
+      "title": "BarItem",
+      "description": "Cafe drink or snack item tracked in lounge inventory.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner Firebase UID"
+        },
+        "nameAr": {
+          "type": "string",
+          "description": "Arabic item name"
+        },
+        "nameFr": {
+          "type": "string",
+          "description": "French item name"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["DRINK", "SNACK", "COFFEE"],
+          "description": "Inventory category"
+        },
+        "priceDa": {
+          "type": "integer",
+          "description": "Unit price in DA"
+        },
+        "stockQuantity": {
+          "type": "integer",
+          "description": "Available quantity in stock"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "nameAr",
+        "nameFr",
+        "category",
+        "priceDa",
+        "stockQuantity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Immutable completed gaming session financial record for daily and historical reports.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner Firebase UID"
+        },
+        "stationId": {
+          "type": "string",
+          "description": "Source gaming station document ID"
+        },
+        "stationName": {
+          "type": "string",
+          "description": "Station display name at checkout"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["PS5", "PS4", "XBOX"],
+          "description": "Console platform"
+        },
+        "gameName": {
+          "type": "string",
+          "description": "Game played"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer name"
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Actual played duration in minutes"
+        },
+        "playCostDa": {
+          "type": "integer",
+          "description": "Playtime fee in DA"
+        },
+        "barCostDa": {
+          "type": "integer",
+          "description": "Bar/cafe fee in DA"
+        },
+        "totalCostDa": {
+          "type": "integer",
+          "description": "Total billed amount in DA (playCostDa + barCostDa)"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Checkout server timestamp (FieldValue.serverTimestamp())"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "stationId",
+        "stationName",
+        "platform",
+        "gameName",
+        "customerName",
+        "durationMinutes",
+        "playCostDa",
+        "barCostDa",
+        "totalCostDa",
+        "completedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/VenueProfile" },
+      "description": "Per-manager venue settings and cross-platform sync configuration"
+    },
+    "/users/{userId}/stations/{stationId}": {
+      "schema": { "$ref": "#/entities/GamingStation" },
+      "description": "Gaming stations (PS5, PS4, Xbox) belonging to the lounge manager"
+    },
+    "/users/{userId}/barItems/{itemId}": {
+      "schema": { "$ref": "#/entities/BarItem" },
+      "description": "Bar and cafe inventory items belonging to the lounge manager"
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SessionRecord" },
+      "description": "Immutable completed session billing history belonging to the lounge manager"
+    }
+  }
+}

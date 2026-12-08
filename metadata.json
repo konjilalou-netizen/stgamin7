@@ -1,0 +1,6 @@
+{
+  "name": "Crown Gaming",
+  "description": "Gaming lounge management for PS4, PS5, and Xbox with LAN hardware control, live screen monitoring, real-time billing in DA, and cross-platform cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

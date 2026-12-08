@@ -1,0 +1,305 @@
+name: Build Crown Gaming APK with Chiaki-ng Native NDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "Target Android ABIs (comma-separated)"
+        required: true
+        default: "arm64-v8a,armeabi-v7a"
+        type: choice
+        options:
+          - "arm64-v8a,armeabi-v7a"
+          - "arm64-v8a"
+  push:
+    branches: [ main, master ]
+
+env:
+  NDK_VERSION: "27.2.12479018"
+  CMAKE_VERSION: "3.22.1"
+
+jobs:
+  build-native-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Crown Gaming
+        uses: actions/checkout@v4
+
+      - name: Resolve Target ABIs
+        run: |
+          ABIS="${{ inputs.abis || 'arm64-v8a,armeabi-v7a' }}"
+          echo "TARGET_ABIS=$ABIS" >> "$GITHUB_ENV"
+          echo "Target ABIs: $ABIS"
+
+      - name: Install Host Build Tools (Protobuf / Python / Ninja / Autotools)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3 python3-protobuf python3-setuptools protobuf-compiler \
+            pkg-config ninja-build perl autoconf automake libtool unzip curl
+
+      - name: Set up JDK 21 (Required by AGP 9.1.1 / Gradle 9.3.1)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Setup Android SDK, NDK r27 & CMake 3.22.1
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;27.2.12479018 cmake;3.22.1"
+
+      - name: Accept Android SDK Licenses & Export NDK Paths
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_DIR" ]; then
+            echo "ERROR: ANDROID_HOME / ANDROID_SDK_ROOT is not set"
+            exit 1
+          fi
+          yes | sdkmanager --licenses > /dev/null || true
+          NDK_DIR="$SDK_DIR/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            sdkmanager "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Resolved NDK at: $NDK_DIR"
+
+      - name: Fetch streetpea/chiaki-ng (AGPL-3.0) with all Submodules
+        run: |
+          set -euo pipefail
+          rm -rf "$GITHUB_WORKSPACE/third_party/chiaki-ng"
+          mkdir -p "$GITHUB_WORKSPACE/third_party"
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/streetpea/chiaki-ng.git \
+            "$GITHUB_WORKSPACE/third_party/chiaki-ng"
+
+          # Verify required submodules are actually populated
+          test -f "$GITHUB_WORKSPACE/third_party/chiaki-ng/CMakeLists.txt"
+          test -f "$GITHUB_WORKSPACE/third_party/chiaki-ng/lib/CMakeLists.txt"
+          test -d "$GITHUB_WORKSPACE/third_party/chiaki-ng/third-party/nanopb"
+          test -f "$GITHUB_WORKSPACE/third_party/chiaki-ng/third-party/nanopb/pb.h"
+          test -d "$GITHUB_WORKSPACE/third_party/chiaki-ng/third-party/jerasure"
+          echo "Verified streetpea/chiaki-ng and submodules successfully."
+
+      - name: Cross-Compile OpenSSL, Opus, json-c & libcurl for Android NDK
+        run: |
+          set -euo pipefail
+          WORKSPACE="$GITHUB_WORKSPACE"
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          export ANDROID_NDK_ROOT
+
+          rm -rf /tmp/native-deps-src
+          mkdir -p /tmp/native-deps-src
+          git clone --depth 1 --branch openssl-3.3.2 https://github.com/openssl/openssl.git /tmp/native-deps-src/openssl
+          git clone --depth 1 --branch v1.5.2 https://github.com/xiph/opus.git /tmp/native-deps-src/opus
+          git clone --depth 1 --branch json-c-0.17-20230812 https://github.com/json-c/json-c.git /tmp/native-deps-src/json-c
+          git clone --depth 1 --branch curl-8_10_1 https://github.com/curl/curl.git /tmp/native-deps-src/curl
+
+          IFS=',' read -ra ABI_ARRAY <<< "$TARGET_ABIS"
+          for RAW_ABI in "${ABI_ARRAY[@]}"; do
+            ABI="$(echo "$RAW_ABI" | xargs)"
+            PREFIX="$WORKSPACE/third_party/android-deps/$ABI"
+            rm -rf "$PREFIX"
+            mkdir -p "$PREFIX/lib" "$PREFIX/include"
+
+            if [ "$ABI" = "arm64-v8a" ]; then
+              OPENSSL_TARGET="android-arm64"
+            elif [ "$ABI" = "armeabi-v7a" ]; then
+              OPENSSL_TARGET="android-arm"
+            else
+              echo "Unsupported ABI: $ABI"
+              exit 1
+            fi
+
+            echo "=== [1/4] Building OpenSSL 3.3.2 static libs for $ABI ==="
+            (
+              cd /tmp/native-deps-src/openssl
+              make distclean > /dev/null 2>&1 || true
+              ./Configure "$OPENSSL_TARGET" -D__ANDROID_API__=24 no-shared no-tests \
+                --prefix="$PREFIX" --libdir=lib
+              make -j"$(nproc)" build_libs
+              make install_dev
+            )
+            test -f "$PREFIX/lib/libcrypto.a"
+            test -f "$PREFIX/lib/libssl.a"
+
+            echo "=== [2/4] Building Opus 1.5.2 static lib for $ABI ==="
+            cmake -S /tmp/native-deps-src/opus -B "/tmp/native-deps-src/opus-build-$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DOPUS_BUILD_TESTING=OFF \
+              -DOPUS_BUILD_PROGRAMS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_INSTALL_LIBDIR=lib
+            cmake --build "/tmp/native-deps-src/opus-build-$ABI" -j"$(nproc)"
+            cmake --install "/tmp/native-deps-src/opus-build-$ABI"
+            test -f "$PREFIX/lib/libopus.a"
+
+            echo "=== [3/4] Building json-c 0.17 static lib for $ABI ==="
+            cmake -S /tmp/native-deps-src/json-c -B "/tmp/native-deps-src/jsonc-build-$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_TESTING=OFF \
+              -DDISABLE_WERROR=ON \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_INSTALL_LIBDIR=lib
+            cmake --build "/tmp/native-deps-src/jsonc-build-$ABI" -j"$(nproc)"
+            cmake --install "/tmp/native-deps-src/jsonc-build-$ABI"
+            test -f "$PREFIX/lib/libjson-c.a"
+
+            echo "=== [4/4] Building libcurl 8.10.1 static lib for $ABI ==="
+            cmake -S /tmp/native-deps-src/curl -B "/tmp/native-deps-src/curl-build-$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_CURL_EXE=OFF \
+              -DBUILD_TESTING=OFF \
+              -DCURL_USE_OPENSSL=ON \
+              -DOPENSSL_ROOT_DIR="$PREFIX" \
+              -DOPENSSL_INCLUDE_DIR="$PREFIX/include" \
+              -DOPENSSL_CRYPTO_LIBRARY="$PREFIX/lib/libcrypto.a" \
+              -DOPENSSL_SSL_LIBRARY="$PREFIX/lib/libssl.a" \
+              -DCURL_USE_LIBPSL=OFF \
+              -DCURL_USE_LIBSSH2=OFF \
+              -DCURL_BROTLI=OFF \
+              -DCURL_ZSTD=OFF \
+              -DUSE_NGHTTP2=OFF \
+              -DUSE_LIBIDN2=OFF \
+              -DHTTP_ONLY=ON \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_INSTALL_LIBDIR=lib
+            cmake --build "/tmp/native-deps-src/curl-build-$ABI" -j"$(nproc)"
+            cmake --install "/tmp/native-deps-src/curl-build-$ABI"
+            test -f "$PREFIX/lib/libcurl.a"
+
+            echo "Built all static deps for $ABI in $PREFIX/lib:"
+            ls -lh "$PREFIX/lib"/*.a
+          done
+
+      - name: Restore Debug Keystore for debugConfig Signing
+        run: |
+          set -euo pipefail
+          if [ ! -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
+            if [ -f "$GITHUB_WORKSPACE/debug.keystore.base64" ]; then
+              base64 -d "$GITHUB_WORKSPACE/debug.keystore.base64" > "$GITHUB_WORKSPACE/debug.keystore"
+              echo "Decoded debug.keystore from debug.keystore.base64"
+            else
+              keytool -genkeypair -v \
+                -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated fresh debug.keystore"
+            fi
+          fi
+
+      - name: Build Debug APK with Real libchiaki_jni.so
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug \
+            -PenableChiakiNative=true \
+            -PchiakiNdkVersion="$NDK_VERSION" \
+            -PchiakiAbis="$TARGET_ABIS" \
+            --stacktrace
+
+      - name: Strictly Verify libchiaki_jni.so Inside APK, Shared Deps & JNI Symbols
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          APK_PATH="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK not found!"
+            exit 1
+          fi
+
+          APK_SIZE="$(ls -lh "$APK_PATH" | awk '{print $5}')"
+          echo "=== APK Path: $APK_PATH ($APK_SIZE) ==="
+          echo "=== Native .so entries in APK ==="
+          unzip -l "$APK_PATH" | grep -E '\.so$'
+
+          VERIFY_DIR="/tmp/verify-chiaki-so"
+          rm -rf "$VERIFY_DIR"
+          mkdir -p "$VERIFY_DIR"
+
+          SUMMARY_FILE="$GITHUB_WORKSPACE/native-verification-summary.txt"
+          {
+            echo "Crown Gaming Native Chiaki-ng APK Verification"
+            echo "APK: $APK_PATH ($APK_SIZE)"
+            echo "Target ABIs: $TARGET_ABIS"
+          } > "$SUMMARY_FILE"
+
+          REQUIRED_SYMBOLS=(
+            "JNI_OnLoad"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeRegisterConsole"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeStartSession"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeSetSurface"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeSetControllerState"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeSendStandby"
+            "Java_com_example_hardware_ChiakiNativeBridge_nativeStopSession"
+          )
+
+          IFS=',' read -ra ABI_ARRAY <<< "$TARGET_ABIS"
+          for RAW_ABI in "${ABI_ARRAY[@]}"; do
+            ABI="$(echo "$RAW_ABI" | xargs)"
+            ENTRY="lib/$ABI/libchiaki_jni.so"
+            unzip -l "$APK_PATH" | grep -q "$ENTRY" || { echo "ERROR: Missing $ENTRY in APK"; exit 1; }
+            unzip -o "$APK_PATH" "$ENTRY" -d "$VERIFY_DIR" > /dev/null
+
+            SO_FILE="$VERIFY_DIR/$ENTRY"
+            SO_BYTES="$(stat -c%s "$SO_FILE")"
+            SO_HUMAN="$(ls -lh "$SO_FILE" | awk '{print $5}')"
+            echo "=== Verified $ENTRY ($SO_HUMAN / $SO_BYTES bytes) ==="
+
+            # Reject empty/dummy stub libraries (< 500 KB cannot contain real libchiaki + OpenSSL + Opus)
+            if [ "$SO_BYTES" -lt 500000 ]; then
+              echo "ERROR: $ENTRY is suspiciously small ($SO_BYTES bytes) — refusing dummy/stub library!"
+              exit 1
+            fi
+
+            # Verify DT_NEEDED only references standard Android system libraries so System.loadLibrary succeeds
+            echo "--- DT_NEEDED for $ENTRY ---"
+            NEEDED_LIBS="$("$TOOLCHAIN/llvm-readelf" -d "$SO_FILE" | grep '(NEEDED)' | sed -E 's/.*\[(.*)\]/\1/')"
+            echo "$NEEDED_LIBS"
+            for LIB in $NEEDED_LIBS; do
+              case "$LIB" in
+                liblog.so|libandroid.so|libmediandk.so|libz.so|libc.so|libm.so|libdl.so)
+                  ;;
+                *)
+                  echo "ERROR: Unexpected non-system shared dependency '$LIB' in $ENTRY (would break System.loadLibrary)!"
+                  exit 1
+                  ;;
+              esac
+            done
+
+            # Verify all 7 JNI symbols are actually exported
+            EXPORTED_SYMS="$("$TOOLCHAIN/llvm-nm" -D --defined-only "$SO_FILE")"
+            for SYM in "${REQUIRED_SYMBOLS[@]}"; do
+              echo "$EXPORTED_SYMS" | grep -q "$SYM" || { echo "ERROR: Missing exported JNI symbol $SYM in $ENTRY"; exit 1; }
+            done
+
+            echo "OK: $ENTRY ($SO_HUMAN) — all 7 JNI symbols exported, system-only DT_NEEDED." >> "$SUMMARY_FILE"
+          done
+
+          cat "$SUMMARY_FILE"
+          cat "$SUMMARY_FILE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Verified Crown Gaming Native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: crown-gaming-chiaki-debug-apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            native-verification-summary.txt
+          if-no-files-found: error

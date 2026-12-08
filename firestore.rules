@@ -1,0 +1,253 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Validation Blueprints
+    function isValidVenueProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.venueName is string && data.venueName.size() >= 1 && data.venueName.size() <= 80 &&
+             data.language is string && data.language in ['ar', 'fr'] &&
+             data.ps5HourlyRateDa is int && data.ps5HourlyRateDa >= 0 && data.ps5HourlyRateDa <= 100000 &&
+             data.ps4HourlyRateDa is int && data.ps4HourlyRateDa >= 0 && data.ps4HourlyRateDa <= 100000 &&
+             data.xboxHourlyRateDa is int && data.xboxHourlyRateDa >= 0 && data.xboxHourlyRateDa <= 100000 &&
+             data.roundingStepDa is int && data.roundingStepDa in [1, 5, 10, 50] &&
+             data.autoPowerPlug is bool &&
+             (!('desktopBridgeUrl' in data) || (data.desktopBridgeUrl is string && data.desktopBridgeUrl.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStation(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.label is string && data.label.size() <= 60 &&
+             data.platform is string && data.platform in ['PS5', 'PS4', 'XBOX'] &&
+             data.hourlyRateDa is int && data.hourlyRateDa >= 0 && data.hourlyRateDa <= 100000 &&
+             data.status is string && data.status in ['AVAILABLE', 'ACTIVE', 'PAUSED'] &&
+             data.currentGame is string && data.currentGame.size() <= 80 &&
+             data.customerName is string && data.customerName.size() <= 80 &&
+             data.sessionStartEpochMs is int && data.sessionStartEpochMs >= 0 &&
+             data.pauseStartEpochMs is int && data.pauseStartEpochMs >= 0 &&
+             data.accumulatedPausedMs is int && data.accumulatedPausedMs >= 0 &&
+             data.barTotalDa is int && data.barTotalDa >= 0 && data.barTotalDa <= 10000000 &&
+             data.barOrders is list && data.barOrders.size() <= 30 &&
+             (data.barOrders.size() == 0 || data.barOrders[0] is map) &&
+             data.ipAddress is string && data.ipAddress.size() <= 64 &&
+             data.macAddress is string && data.macAddress.size() <= 32 &&
+             data.xboxLiveId is string && data.xboxLiveId.size() <= 64 &&
+             (!('psnCredential' in data) || (data.psnCredential is string && data.psnCredential.size() <= 128)) &&
+             (!('psnAccountId' in data) || (data.psnAccountId is string && data.psnAccountId.size() <= 64)) &&
+             (!('rpKey' in data) || (data.rpKey is string && data.rpKey.size() <= 64)) &&
+             data.powerOnUrl is string && data.powerOnUrl.size() <= 300 &&
+             data.powerOffUrl is string && data.powerOffUrl.size() <= 300 &&
+             data.streamUrl is string && data.streamUrl.size() <= 300 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBarItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 60 &&
+             data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 60 &&
+             data.category is string && data.category in ['DRINK', 'SNACK', 'COFFEE'] &&
+             data.priceDa is int && data.priceDa >= 0 && data.priceDa <= 100000 &&
+             data.stockQuantity is int && data.stockQuantity >= 0 && data.stockQuantity <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSessionRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.stationId is string && data.stationId.size() >= 1 && data.stationId.size() <= 128 &&
+             data.stationName is string && data.stationName.size() >= 1 && data.stationName.size() <= 40 &&
+             data.platform is string && data.platform in ['PS5', 'PS4', 'XBOX'] &&
+             data.gameName is string && data.gameName.size() <= 80 &&
+             data.customerName is string && data.customerName.size() <= 80 &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 100000 &&
+             data.playCostDa is int && data.playCostDa >= 0 && data.playCostDa <= 10000000 &&
+             data.barCostDa is int && data.barCostDa >= 0 && data.barCostDa <= 10000000 &&
+             data.totalCostDa is int && data.totalCostDa == data.playCostDa + data.barCostDa &&
+             data.completedAt is timestamp && data.completedAt <= request.time &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 1. Venue Profile & Settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'venueName', 'language',
+                         'ps5HourlyRateDa', 'ps4HourlyRateDa', 'xboxHourlyRateDa',
+                         'roundingStepDa', 'autoPowerPlug', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'venueName', 'language',
+                         'ps5HourlyRateDa', 'ps4HourlyRateDa', 'xboxHourlyRateDa',
+                         'roundingStepDa', 'autoPowerPlug', 'desktopBridgeUrl',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVenueProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidVenueProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'venueName', 'language',
+                         'ps5HourlyRateDa', 'ps4HourlyRateDa', 'xboxHourlyRateDa',
+                         'roundingStepDa', 'autoPowerPlug', 'desktopBridgeUrl', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Gaming Stations Subcollection
+      match /stations/{stationId} {
+        allow get: if isOwner(userId) && isValidId(stationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(stationId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'label', 'platform', 'hourlyRateDa', 'status',
+                           'currentGame', 'customerName', 'sessionStartEpochMs',
+                           'pauseStartEpochMs', 'accumulatedPausedMs', 'barTotalDa',
+                           'barOrders', 'ipAddress', 'macAddress', 'xboxLiveId',
+                           'powerOnUrl', 'powerOffUrl', 'streamUrl', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'label', 'platform', 'hourlyRateDa', 'status',
+                           'currentGame', 'customerName', 'sessionStartEpochMs',
+                           'pauseStartEpochMs', 'accumulatedPausedMs', 'barTotalDa',
+                           'barOrders', 'ipAddress', 'macAddress', 'xboxLiveId',
+                           'psnCredential', 'psnAccountId', 'rpKey',
+                           'powerOnUrl', 'powerOffUrl', 'streamUrl', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidStation(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(stationId) &&
+                         isValidStation(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Configure hardware, pricing, pairing credentials, or labels
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'label', 'platform', 'hourlyRateDa',
+                             'ipAddress', 'macAddress', 'xboxLiveId',
+                             'psnCredential', 'psnAccountId', 'rpKey',
+                             'powerOnUrl', 'powerOffUrl', 'streamUrl',
+                             'sortOrder', 'updatedAt'
+                           ]) ||
+                           // Action: Session lifecycle (start, pause, resume, transfer, checkout)
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'currentGame', 'customerName',
+                             'sessionStartEpochMs', 'pauseStartEpochMs',
+                             'accumulatedPausedMs', 'barTotalDa', 'barOrders', 'updatedAt'
+                           ]) ||
+                           // Action: Update bar orders on active session
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'barTotalDa', 'barOrders', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(stationId);
+      }
+
+      // 3. Bar & Cafe Inventory Subcollection
+      match /barItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'nameAr', 'nameFr', 'category',
+                           'priceDa', 'stockQuantity', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'nameAr', 'nameFr', 'category',
+                           'priceDa', 'stockQuantity', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBarItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         isValidBarItem(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Edit product metadata and pricing
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'nameAr', 'nameFr', 'category', 'priceDa', 'stockQuantity', 'updatedAt'
+                           ]) ||
+                           // Action: Restock or deduct inventory quantity
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'stockQuantity', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // 4. Immutable Completed Session History Subcollection
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'stationId', 'stationName', 'platform',
+                           'gameName', 'customerName', 'durationMinutes',
+                           'playCostDa', 'barCostDa', 'totalCostDa',
+                           'completedAt', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'stationId', 'stationName', 'platform',
+                           'gameName', 'customerName', 'durationMinutes',
+                           'playCostDa', 'barCostDa', 'totalCostDa',
+                           'completedAt', 'createdAt'
+                         ]) &&
+                         isValidSessionRecord(incoming(), userId);
+
+        // Terminal state locking: completed financial records cannot be mutated
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+    }
+  }
+}
